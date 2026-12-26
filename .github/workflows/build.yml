@@ -1,0 +1,106 @@
+name: Build VinzChess APK
+
+on:
+  push:
+    branches: [ '**' ]
+  workflow_dispatch: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Extract zip if project not found
+        run: |
+          FOUND=$(find . -maxdepth 3 -name "settings.gradle" -not -path "*/.git/*" -print -quit)
+          if [ -z "$FOUND" ]; then
+            ZIP_FILE=$(find . -maxdepth 2 -iname "*.zip" -not -path "*/.git/*" -print -quit)
+            if [ -z "$ZIP_FILE" ]; then
+              echo "::error::Tidak ketemu settings.gradle maupun file .zip project di repo."
+              exit 1
+            fi
+            echo "Extracting $ZIP_FILE ..."
+            unzip -o "$ZIP_FILE" -d extracted_project
+          fi
+
+      - name: Locate Gradle project root
+        id: locate
+        run: |
+          echo "Isi repo (3 level teratas):"
+          find . -maxdepth 3 -not -path '*/.git*' | sort
+
+          PROJECT_DIR=$(find . -maxdepth 4 -name "settings.gradle" -not -path "*/.git/*" -print -quit)
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "::error::Tidak ketemu settings.gradle sampai kedalaman 4 folder, meskipun sudah coba extract zip."
+            exit 1
+          fi
+
+          PROJECT_ROOT=$(dirname "$PROJECT_DIR")
+          echo "Project root ketemu di: $PROJECT_ROOT"
+          echo "root=$PROJECT_ROOT" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure settings.gradle has repositories block
+        working-directory: ${{ steps.locate.outputs.root }}
+        run: |
+          if ! grep -q "dependencyResolutionManagement" settings.gradle; then
+            cat > settings_patch.tmp << 'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          EOF
+            cat settings_patch.tmp settings.gradle > settings_new.gradle
+            mv settings_new.gradle settings.gradle
+            rm settings_patch.tmp
+            echo "settings.gradle dipatch dengan repositories block."
+          else
+            echo "settings.gradle sudah punya repositories block, skip."
+          fi
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-34 build-tools;34.0.0"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.5'
+
+      - name: Build debug APK
+        working-directory: ${{ steps.locate.outputs.root }}
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Build release APK (unsigned)
+        working-directory: ${{ steps.locate.outputs.root }}
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: vinzchess-debug-apk
+          path: ${{ steps.locate.outputs.root }}/app/build/outputs/apk/debug/*.apk
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: vinzchess-release-apk
+          path: ${{ steps.locate.outputs.root }}/app/build/outputs/apk/release/*.apk
