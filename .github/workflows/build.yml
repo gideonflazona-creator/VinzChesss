@@ -69,6 +69,22 @@ jobs:
             echo "settings.gradle sudah punya repositories block, skip."
           fi
 
+      - name: Force disable configuration cache
+        working-directory: ${{ steps.locate.outputs.root }}
+        run: |
+          echo "org.gradle.configuration-cache=false" >> gradle.properties
+          echo "org.gradle.unsafe.configuration-cache=false" >> gradle.properties
+          echo "org.gradle.caching=false" >> gradle.properties
+          echo "isi gradle.properties sekarang:"
+          cat gradle.properties
+
+      - name: Clean any stale gradle cache/state in repo
+        working-directory: ${{ steps.locate.outputs.root }}
+        run: |
+          rm -rf .gradle build app/build
+          rm -rf ~/.gradle/caches/*/fileHashes
+          rm -rf ~/.gradle/configuration-cache
+
       - name: Setup JDK 17
         uses: actions/setup-java@v4
         with:
@@ -89,14 +105,16 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
+        with:
+          cache-disabled: true
 
       - name: Build debug APK
         working-directory: ${{ steps.locate.outputs.root }}
-        run: gradle assembleDebug --no-daemon --stacktrace --warning-mode all
+        run: gradle assembleDebug --no-daemon --no-build-cache --no-configuration-cache --stacktrace
 
       - name: Build release APK (unsigned)
         working-directory: ${{ steps.locate.outputs.root }}
-        run: gradle assembleRelease --no-daemon --stacktrace --warning-mode all
+        run: gradle assembleRelease --no-daemon --no-build-cache --no-configuration-cache --stacktrace
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
